@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+betbot.db
+betbot.log
+*.session
+sporty_profile/
+.env

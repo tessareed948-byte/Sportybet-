@@ -1,0 +1,39 @@
+mode: paper                 # paper = never clicks "Place bet". live = REAL MONEY.
+timezone: Africa/Lagos
+
+bankroll:
+  start: 20000              # NGN. In paper mode this is your virtual bankroll.
+  source: account           # live only: read balance from SportyBet, fallback start + pnl
+
+stake:
+  method: flat              # flat | kelly
+  percent_of_bankroll: 2.0  # flat stake %, or the cap when method=kelly
+  kelly_fraction: 0.25
+  min_stake: 100
+  max_stake: 2000
+
+filters:
+  max_legs: 4
+  min_leg_confidence: 0.80
+  min_win_chance: 0.50
+  probability_haircut: 0.05 # shrink the bot's stated probability by 5% (they are usually overconfident)
+  min_ev: 0.02              # need >= 2% expected value after the haircut
+  min_odds: 1.50
+  kickoff_buffer_min: 20
+
+limits:
+  max_open_tickets: 3
+  max_consecutive_losses: 4
+  daily_loss_limit_pct: 6.0
+
+live:
+  confirm_each_bet: true    # y/N prompt in terminal before every real bet
+
+telegram:
+  api_id: 0
+  api_hash: ""
+  channel: ""               # channel username or id where tickets are posted
+
+sportybet:
+  profile_dir: ./sporty_profile
+  headless: false
