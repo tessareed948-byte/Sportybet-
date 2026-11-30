@@ -1,0 +1,104 @@
+name: Betbot RDP
+
+# Starts a Windows runner you can remote-desktop into over Tailscale.
+# It installs the bot, so you can log in to SportyBet, calibrate, and run the bot from the runner
+# instead of your own PC.
+#
+# Secrets (Settings > Secrets and variables > Actions):
+#   TAILSCALE_AUTHKEY   required  (Tailscale admin > Settings > Keys > generate auth key, ephemeral)
+#   RDP_PASSWORD        required  (password you will type in the RDP client for user runneradmin)
+#   TG_API_ID, TG_API_HASH, TG_CHANNEL   optional  (Telegram details, written into config.yaml)
+#
+# The runner is wiped when the job ends (max about 6 hours), so the SportyBet login,
+# Telegram login and betbot.db do not survive between runs.
+# To end early, create the file C:\stop.txt on the runner.
+
+on:
+  workflow_dispatch:
+    inputs:
+      hours:
+        description: "Hours to keep the runner alive (max 5.5)"
+        required: false
+        default: "5"
+      mode:
+        description: "Bot mode written into config.yaml. Keep paper until you have tested."
+        type: choice
+        options:
+          - paper
+          - live
+        default: paper
+
+permissions:
+  contents: read
+
+jobs:
+  rdp:
+    runs-on: windows-2022
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the bot
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m playwright install chromium
+
+      - name: Write config from inputs and secrets
+        shell: pwsh
+        env:
+          BOT_MODE: ${{ inputs.mode }}
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          TG_CHANNEL: ${{ secrets.TG_CHANNEL }}
+        run: |
+          @'
+          import os, yaml
+          c = yaml.safe_load(open("config.yaml"))
+          c["mode"] = os.environ["BOT_MODE"]
+          if os.environ.get("TG_API_ID"):
+              ch = os.environ["TG_CHANNEL"].strip()
+              if ch.lstrip("-").isdigit():
+                  ch = int(ch)
+              c["telegram"] = {"api_id": int(os.environ["TG_API_ID"]), "api_hash": os.environ["TG_API_HASH"], "channel": ch}
+          yaml.safe_dump(c, open("config.yaml", "w"), sort_keys=False)
+          '@ | python -
+
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@v3
+        with:
+          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+          hostname: betbot-rdp
+
+      - name: Enable RDP
+        shell: pwsh
+        env:
+          RDP_PASSWORD: ${{ secrets.RDP_PASSWORD }}
+        run: |
+          if (-not $env:RDP_PASSWORD) { throw "Add the RDP_PASSWORD secret first" }
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -Value 0
+          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+          Set-LocalUser -Name runneradmin -Password (ConvertTo-SecureString $env:RDP_PASSWORD -AsPlainText -Force)
+
+      - name: Keep the runner alive for RDP
+        shell: pwsh
+        env:
+          HOURS: ${{ inputs.hours }}
+        run: |
+          $hours = [Math]::Min([double]$env:HOURS, 5.5)
+          $ts = if (Get-Command tailscale -ErrorAction SilentlyContinue) { "tailscale" } else { "C:\Program Files\Tailscale\tailscale.exe" }
+          $ip = & $ts ip -4 | Select-Object -First 1
+          Write-Host "============================================"
+          Write-Host "RDP address : $ip   (or betbot-rdp)"
+          Write-Host "User        : runneradmin"
+          Write-Host "Password    : your RDP_PASSWORD secret"
+          Write-Host "Bot folder  : $env:GITHUB_WORKSPACE"
+          Write-Host "Alive for   : $hours hours. Create C:\stop.txt to end early."
+          Write-Host "============================================"
+          $end = (Get-Date).AddHours($hours)
+          while ((Get-Date) -lt $end -and -not (Test-Path "C:\stop.txt")) { Start-Sleep -Seconds 30 }
